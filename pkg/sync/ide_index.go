@@ -99,8 +99,8 @@ type IdeConversationInfo struct {
 
 // ParseConversationDb extracts conversation metadata from a local conversation .db file
 func ParseConversationDb(dbPath string, paths *Paths) (*IdeConversationInfo, error) {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return nil, fmt.Errorf("sqlite3 CLI not found on system")
+	if err := CheckSqlite3(); err != nil {
+		return nil, err
 	}
 
 	cascadeID := strings.TrimSuffix(filepath.Base(dbPath), ".db")
@@ -690,8 +690,8 @@ func SyncIdeTrajectorySummaries(paths *Paths, verbosity int) (int, error) {
 		return 0, nil
 	}
 
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return 0, fmt.Errorf("sqlite3 CLI is required to update IDE state database")
+	if err := CheckSqlite3(); err != nil {
+		return 0, err
 	}
 
 	// Discover all conversation .db files from the unified CoreConversations first,

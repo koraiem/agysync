@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -444,5 +445,31 @@ func TestShouldIgnoreSyncPath(t *testing.T) {
 		if got := ShouldIgnoreSyncPath(tc.path); got != tc.want {
 			t.Errorf("ShouldIgnoreSyncPath(%q) = %v, want %v", tc.path, got, tc.want)
 		}
+	}
+}
+
+func TestCheckSqlite3Missing(t *testing.T) {
+	t.Setenv("PATH", "")
+
+	if err := CheckSqlite3(); !errors.Is(err, ErrSqlite3Missing) {
+		t.Fatalf("CheckSqlite3() = %v, want %v", err, ErrSqlite3Missing)
+	}
+	if err := TranslateDbFile("dummy.db", &Paths{}); !errors.Is(err, ErrSqlite3Missing) {
+		t.Errorf("TranslateDbFile() = %v, want %v", err, ErrSqlite3Missing)
+	}
+	if err := CanonicalizeDbFile("dummy.db", &Paths{}); !errors.Is(err, ErrSqlite3Missing) {
+		t.Errorf("CanonicalizeDbFile() = %v, want %v", err, ErrSqlite3Missing)
+	}
+	if _, err := ParseConversationDb("dummy.db", &Paths{}); !errors.Is(err, ErrSqlite3Missing) {
+		t.Errorf("ParseConversationDb() = %v, want %v", err, ErrSqlite3Missing)
+	}
+	if err := updateConversationDbMetadata("dummy.db", nil, "file:///tmp", "proj"); !errors.Is(err, ErrSqlite3Missing) {
+		t.Errorf("updateConversationDbMetadata() = %v, want %v", err, ErrSqlite3Missing)
+	}
+	if err := reconcileConversationSummariesSqlite("dummy.db", nil); !errors.Is(err, ErrSqlite3Missing) {
+		t.Errorf("reconcileConversationSummariesSqlite() = %v, want %v", err, ErrSqlite3Missing)
+	}
+	if err := updateIdeVscdbProjectsOrder("dummy.vscdb", nil, nil); !errors.Is(err, ErrSqlite3Missing) {
+		t.Errorf("updateIdeVscdbProjectsOrder() = %v, want %v", err, ErrSqlite3Missing)
 	}
 }

@@ -803,8 +803,8 @@ func updateDesktopAppStorageProjectsOrder(appStoragePath string, allProjectIDs [
 }
 
 func updateIdeVscdbProjectsOrder(vscdbPath string, allProjectIDs []string, aliasMap map[string]string) error {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return nil
+	if err := CheckSqlite3(); err != nil {
+		return err
 	}
 
 	cmd := exec.Command("sqlite3", vscdbPath, "SELECT value FROM ItemTable WHERE key = 'google.google-antigravity' LIMIT 1;")

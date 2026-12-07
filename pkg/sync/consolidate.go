@@ -1204,8 +1204,8 @@ func ConsolidateAndReconcile(paths *Paths, opts ConsolidateOptions) (*Consolidat
 }
 
 func updateConversationDbMetadata(dbPath string, dbInfo *IdeConversationInfo, workspaceURI, projectID string) error {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return nil
+	if err := CheckSqlite3(); err != nil {
+		return err
 	}
 	var currentBlob []byte
 	if dbInfo != nil && len(dbInfo.RawMetadataBlob) > 0 {
@@ -1334,8 +1334,8 @@ func loadSummariesFromVscdb(vscdbPath string, onSummary func(*IdeConversationInf
 }
 
 func reconcileConversationSummariesSqlite(dbPath string, summaries map[string]*IdeConversationInfo) error {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return nil
+	if err := CheckSqlite3(); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
 		return err

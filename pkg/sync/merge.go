@@ -2,9 +2,10 @@ package sync
 
 import (
 	"bufio"
-	"encoding/json"
-	"fmt"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +16,17 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
+
+// ErrSqlite3Missing is returned when the sqlite3 CLI binary is not available on PATH.
+var ErrSqlite3Missing = errors.New("sqlite3 CLI not found on PATH; SQLite conversation databases and IDE indexes cannot be read or updated (install sqlite3 and re-run)")
+
+// CheckSqlite3 verifies that the sqlite3 CLI binary is available on PATH.
+func CheckSqlite3() error {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		return ErrSqlite3Missing
+	}
+	return nil
+}
 
 // RemoteFile holds metadata about a file stored on Google Drive or remote backup
 type RemoteFile struct {
@@ -380,8 +392,8 @@ func TranslateProtobuf(data []byte, oldPath, newPath string) ([]byte, bool, erro
 
 // TranslateDbFile translates paths inside a local SQLite db file
 func TranslateDbFile(dbPath string, paths *Paths) error {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return nil
+	if err := CheckSqlite3(); err != nil {
+		return err
 	}
 
 	cmd := exec.Command("sqlite3", dbPath, "SELECT hex(data) FROM trajectory_metadata_blob WHERE id = 'main'")
@@ -440,8 +452,8 @@ func TranslateDbFile(dbPath string, paths *Paths) error {
 
 // CanonicalizeDbFile canonicalizes paths inside a SQLite db file before uploading
 func CanonicalizeDbFile(dbPath string, paths *Paths) error {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		return nil
+	if err := CheckSqlite3(); err != nil {
+		return err
 	}
 
 	cmd := exec.Command("sqlite3", dbPath, "SELECT hex(data) FROM trajectory_metadata_blob WHERE id = 'main'")

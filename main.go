@@ -89,6 +89,14 @@ func main() {
 		verbosity = 2
 	}
 
+	if err := sync.CheckSqlite3(); err != nil {
+		if *translateFlag {
+			fmt.Fprintf(os.Stderr, "\nError: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "\nWARNING: %v\n", err)
+	}
+
 	if *migrateFlag {
 		runLocalMigrateMode(dstPaths, *syncFlag, verbosity)
 		return
