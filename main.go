@@ -19,7 +19,7 @@ func main() {
 	srcBaseFlag := flag.String("src", "", "Path to backup source .gemini folder (local folder sync mode fallback)")
 	syncFlag := flag.Bool("sync", false, "Perform the bidirectional sync or migration (with backup, propagation, and logs)")
 	migrateFlag := flag.Bool("migrate", false, "Consolidate local orphaned IDE/CLI conversations & join projects without Google Drive (dry-run unless -sync is passed)")
-	autocleanFlag := flag.Bool("autoclean", false, "Prune ignored/ephemeral/deprecated files (.system_generated, .tempmediaStorage, scratch, browser, *.resolved*, .git, .DS_Store, stale locks, migrated antigravity-ide__*) from Google Drive AppData or destination")
+	autocleanFlag := flag.Bool("autoclean", false, "Prune ignored/ephemeral/deprecated files (.system_generated, .tempmediaStorage, scratch, browser, *.resolved*, .git, .DS_Store, stale locks, migrated antigravity-ide__*/antigravity-cli__*) from Google Drive AppData or destination")
 	verboseSyncedFlag := flag.Bool("v", false, "Show only synced (copied) files during execution")
 	verboseAllFlag := flag.Bool("vv", false, "Show all files checked (copied and skipped) during execution")
 	translateFlag := flag.Bool("translate", false, "Force translate/localize all local SQLite database conversation paths and reconcile project indexes")
@@ -190,8 +190,6 @@ func runLocalFolderSync(srcBase string, dstPaths *sync.Paths, performSync bool, 
 		{RelPath: "antigravity/conversations", DstPath: dstPaths.CoreConversations},
 		{RelPath: "antigravity/brain", DstPath: dstPaths.CoreBrain},
 		{RelPath: "antigravity/annotations", DstPath: dstPaths.CoreAnnotations},
-		{RelPath: "antigravity-cli/conversations", DstPath: dstPaths.CliConversations},
-		{RelPath: "antigravity-cli/brain", DstPath: dstPaths.CliBrain},
 		{RelPath: "history", DstPath: dstPaths.WorkspaceHistory},
 	}
 
@@ -240,12 +238,15 @@ func runLocalFolderSync(srcBase string, dstPaths *sync.Paths, performSync bool, 
 		}
 	}
 
-	// Also ingest legacy antigravity-ide folders from backup source directly into Core
-	legacyIdeMappings := []sync.FolderMap{
+	// Also ingest legacy antigravity-ide and antigravity-cli folders from backup source directly into Core
+	legacyMappings := []sync.FolderMap{
 		{RelPath: "antigravity-ide/conversations", DstPath: dstPaths.CoreConversations},
 		{RelPath: "antigravity-ide/brain", DstPath: dstPaths.CoreBrain},
+		{RelPath: "antigravity-cli/conversations", DstPath: dstPaths.CoreConversations},
+		{RelPath: "antigravity-cli/brain", DstPath: dstPaths.CoreBrain},
+		{RelPath: "antigravity-cli/annotations", DstPath: dstPaths.CoreAnnotations},
 	}
-	for _, f := range legacyIdeMappings {
+	for _, f := range legacyMappings {
 		srcFolder := filepath.Join(srcBase, f.RelPath)
 		_ = sync.MergeDirectories(srcFolder, f.DstPath, downloadStats, verbosity, dstPaths)
 	}
@@ -390,8 +391,6 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 		"antigravity/conversations",
 		"antigravity/brain",
 		"antigravity/annotations",
-		"antigravity-cli/conversations",
-		"antigravity-cli/brain",
 		"history",
 	}
 
@@ -478,22 +477,27 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 			}
 		}
 
-		// Check legacy antigravity-ide__* files on Drive that would be ingested into antigravity/
-		var legacyIdeToIngest []string
+		// Check legacy antigravity-ide__* / antigravity-cli__* files on Drive that would be ingested into antigravity/
+		var legacyToIngest []string
+		seenLegacyDryRun := make(map[string]bool)
 		for name := range remoteFiles {
-			if strings.HasPrefix(name, "antigravity-ide__conversations__") || strings.HasPrefix(name, "antigravity-ide__brain__") {
-				mappedRel := strings.TrimPrefix(drive.RelPath(name), "antigravity-ide/")
-				mappedRel = "antigravity/" + mappedRel
-				if !sync.ShouldIgnoreSyncPath(mappedRel) {
-					localTarget := filepath.Join(dstPaths.BaseDir, mappedRel)
-					if _, err := os.Stat(localTarget); os.IsNotExist(err) {
-						legacyIdeToIngest = append(legacyIdeToIngest, mappedRel)
-					}
+			mappedRel, ok := mapLegacyCloudRelPath(name)
+			if !ok {
+				continue
+			}
+			if !sync.ShouldIgnoreSyncPath(mappedRel) && !seenLegacyDryRun[mappedRel] {
+				if _, modernExists := remoteFiles[drive.FlatName(mappedRel)]; modernExists {
+					continue
+				}
+				localTarget := filepath.Join(dstPaths.BaseDir, mappedRel)
+				if _, err := os.Stat(localTarget); os.IsNotExist(err) {
+					seenLegacyDryRun[mappedRel] = true
+					legacyToIngest = append(legacyToIngest, mappedRel)
 				}
 			}
 		}
-		if len(legacyIdeToIngest) > 0 {
-			fmt.Printf("\nLegacy IDE Cloud Files: Would ingest %d file(s) from antigravity-ide__* into antigravity/\n", len(legacyIdeToIngest))
+		if len(legacyToIngest) > 0 {
+			fmt.Printf("\nLegacy IDE/CLI Cloud Files: Would ingest %d file(s) from antigravity-ide__* / antigravity-cli__* into antigravity/\n", len(legacyToIngest))
 		}
 
 		// history.jsonl comparison
@@ -515,14 +519,14 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 		var ignoredRemoteFiles []sync.RemoteFile
 		for name, file := range remoteFiles {
 			rel := drive.RelPath(name)
-			if sync.ShouldIgnoreSyncPath(rel) || strings.HasPrefix(name, "antigravity-ide__") {
+			if sync.ShouldIgnoreSyncPath(rel) || isDeprecatedDriveFile(name) {
 				ignoredRemoteFiles = append(ignoredRemoteFiles, file)
 			}
 		}
 
 		if len(ignoredRemoteFiles) > 0 {
 			if autoClean {
-				fmt.Printf("\n  🗑️ [Autoclean] Would prune %d ignored/deprecated file(s) from Google Drive (.system_generated, .tempmediaStorage, scratch, browser, *.resolved*, .git, .DS_Store, stale locks, legacy antigravity-ide__*):\n", len(ignoredRemoteFiles))
+				fmt.Printf("\n  🗑️ [Autoclean] Would prune %d ignored/deprecated file(s) from Google Drive (.system_generated, .tempmediaStorage, scratch, browser, *.resolved*, .git, .DS_Store, stale locks, legacy antigravity-ide__*/antigravity-cli__*):\n", len(ignoredRemoteFiles))
 				if verbosity >= 1 {
 					for _, f := range ignoredRemoteFiles {
 						fmt.Printf("    - %s\n", drive.RelPath(f.Name))
@@ -547,6 +551,8 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 
 	downloadStats := &sync.SyncStats{}
 	uploadStats := &sync.SyncStats{}
+	failedLegacyTransfers := make(map[string]bool)
+	uploadedModernFiles := make(map[string]bool)
 	localHome := sync.InferHomeFromPaths(dstPaths)
 
 	// Record remote project IDs from Drive so remote project IDs win during deduplication
@@ -591,24 +597,26 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 		}
 	}
 
-	// Also include legacy antigravity-ide__conversations__* and antigravity-ide__brain__* mapped into antigravity/
+	// Also include legacy antigravity-ide__* and antigravity-cli__* mapped into antigravity/
+	seenLegacyTargets := make(map[string]bool)
 	for name, rf := range remoteFiles {
-		if strings.HasPrefix(name, "antigravity-ide__conversations__") || strings.HasPrefix(name, "antigravity-ide__brain__") {
-			rel := drive.RelPath(name)
-			if sync.ShouldIgnoreSyncPath(rel) {
-				continue
-			}
-			mappedRel := "antigravity/" + strings.TrimPrefix(rel, "antigravity-ide/")
-			// Only ingest if the corresponding antigravity__* file isn't already in remoteFiles
-			modernFlat := drive.FlatName(mappedRel)
-			if _, modernExists := remoteFiles[modernFlat]; !modernExists {
-				downloadList = append(downloadList, downloadCandidate{
-					driveName: name,
-					localPath: filepath.Join(dstPaths.BaseDir, mappedRel),
-					remote:    rf,
-					isLegacy:  true,
-				})
-			}
+		mappedRel, ok := mapLegacyCloudRelPath(name)
+		if !ok {
+			continue
+		}
+		if sync.ShouldIgnoreSyncPath(mappedRel) || seenLegacyTargets[mappedRel] {
+			continue
+		}
+		// Only ingest if the corresponding antigravity__* file isn't already in remoteFiles
+		modernFlat := drive.FlatName(mappedRel)
+		if _, modernExists := remoteFiles[modernFlat]; !modernExists {
+			seenLegacyTargets[mappedRel] = true
+			downloadList = append(downloadList, downloadCandidate{
+				driveName: name,
+				localPath: filepath.Join(dstPaths.BaseDir, mappedRel),
+				remote:    rf,
+				isLegacy:  true,
+			})
 		}
 	}
 
@@ -644,6 +652,11 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 			}
 			if err := driveSrv.DownloadFileByID(remoteFile.ID, item.driveName, localPath); err != nil {
 				fmt.Printf("\nWarning: failed to download file %s: %v\n", item.driveName, err)
+				if item.isLegacy {
+					if rel, relErr := filepath.Rel(dstPaths.BaseDir, localPath); relErr == nil {
+						failedLegacyTransfers[drive.FlatName(rel)] = true
+					}
+				}
 			} else {
 				downloadStats.SyncedCount++
 				if strings.HasSuffix(localPath, ".db") {
@@ -763,11 +776,14 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 				}
 				if err := driveSrv.UploadFileWithID(uploadPath, flat, remoteFile.ID); err != nil {
 					fmt.Printf("\nWarning: failed to upload file %s: %v\n", rel, err)
+					failedLegacyTransfers[flat] = true
 				} else {
 					uploadStats.SyncedCount++
+					uploadedModernFiles[flat] = true
 				}
 			} else {
 				uploadStats.UnchangedCount++
+				uploadedModernFiles[flat] = true
 				if verbosity >= 2 {
 					fmt.Printf("File already up to date in Drive, skipping: %s\n", rel)
 				}
@@ -823,11 +839,27 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 
 	// Phase 3: Pruning ignored & deprecated files from Google Drive AppData (Only if -autoclean is passed)
 	prunedDriveCount := 0
+	skippedPruneCount := 0
 	if autoClean {
 		var ignoredRemoteFiles []sync.RemoteFile
 		for name, file := range remoteFiles {
 			rel := drive.RelPath(name)
-			if sync.ShouldIgnoreSyncPath(rel) || strings.HasPrefix(name, "antigravity-ide__") {
+			if sync.ShouldIgnoreSyncPath(rel) {
+				ignoredRemoteFiles = append(ignoredRemoteFiles, file)
+				continue
+			}
+			if isDeprecatedDriveFile(name) {
+				if mappedRel, ok := mapLegacyCloudRelPath(name); ok && !sync.ShouldIgnoreSyncPath(mappedRel) {
+					modernFlat := drive.FlatName(mappedRel)
+					_, existsRemote := remoteFiles[modernFlat]
+					if failedLegacyTransfers[modernFlat] || (!existsRemote && !uploadedModernFiles[modernFlat]) {
+						skippedPruneCount++
+						if verbosity >= 1 {
+							fmt.Printf("Warning: skipping prune for %s because %s was not confirmed on Drive.\n", rel, mappedRel)
+						}
+						continue
+					}
+				}
 				ignoredRemoteFiles = append(ignoredRemoteFiles, file)
 			}
 		}
@@ -903,6 +935,9 @@ func runGoogleDriveSync(dstPaths *sync.Paths, performSync bool, verbosity int, a
 	}
 	if autoClean {
 		fmt.Printf("Autoclean: pruned %d ignored/deprecated file(s) from Google Drive.\n", prunedDriveCount)
+		if skippedPruneCount > 0 {
+			fmt.Printf("Autoclean Warning: preserved %d legacy file(s) on Drive whose unified antigravity/ transfer was unconfirmed.\n", skippedPruneCount)
+		}
 	}
 	fmt.Println("====================")
 }
@@ -935,6 +970,26 @@ func getCanonicalFileMD5(localPath string, dstPaths *sync.Paths, localHome strin
 		defer os.Remove(cleanupPath)
 	}
 	return getLocalFileMD5(uploadPath)
+}
+
+func mapLegacyCloudRelPath(driveName string) (string, bool) {
+	switch {
+	case strings.HasPrefix(driveName, "antigravity-ide__conversations__"),
+		strings.HasPrefix(driveName, "antigravity-ide__brain__"):
+		rel := drive.RelPath(driveName)
+		return "antigravity/" + strings.TrimPrefix(rel, "antigravity-ide/"), true
+	case strings.HasPrefix(driveName, "antigravity-cli__conversations__"),
+		strings.HasPrefix(driveName, "antigravity-cli__brain__"),
+		strings.HasPrefix(driveName, "antigravity-cli__annotations__"):
+		rel := drive.RelPath(driveName)
+		return "antigravity/" + strings.TrimPrefix(rel, "antigravity-cli/"), true
+	default:
+		return "", false
+	}
+}
+
+func isDeprecatedDriveFile(driveName string) bool {
+	return strings.HasPrefix(driveName, "antigravity-ide__") || strings.HasPrefix(driveName, "antigravity-cli__")
 }
 
 func getLocalFileMD5(filePath string) (string, error) {
